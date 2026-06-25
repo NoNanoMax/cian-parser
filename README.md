@@ -1,0 +1,194 @@
+# CIAN Parser — парсер объявлений о недвижимости
+
+Полнофункциональный парсер объявлений с [cian.ru](https://cian.ru). Парсит квартиры на продажу (новостройки и вторичку) с детальной информацией, фотографиями, историей цен и сохранением в JSON / CSV / SQLite.
+
+**Работает без JS** — `requests` + `BeautifulSoup`, опционально `cloudscraper` для обхода Cloudflare.
+
+---
+
+## Возможности
+
+- ✅ Парсинг страницы списка объявлений
+- ✅ Полноценный парсинг детальных страниц (новостройки + вторичка — единый парсер)
+- ✅ Скачивание фотографий (с фильтрацией SVG-плейсхолдеров)
+- ✅ Сохранение в **JSON**, **CSV** и **SQLite**
+- ✅ SQLite БД с дедупликацией и историей цен
+- ✅ Алерты при изменении цен
+- ✅ Перепарсинг объявлений (все из БД или конкретные по ID)
+- ✅ Обход Cloudflare через `cloudscraper`
+- ✅ Прокси-задел
+- ✅ CLI с фильтрами (комнаты, цена, тип сделки)
+
+---
+
+## Установка
+
+```bash
+git clone <repo-url>
+cd cian-parser
+pip install -r requirements.txt
+```
+
+## Быстрый старт
+
+```bash
+# 4 страницы, Москва, квартиры на продажу, с деталями
+python main.py
+
+# 1 страница, без деталей
+python main.py --pages 1 --no-details
+
+# 5 страниц, только 1-комнатные, до 10 млн ₽
+python main.py --pages 5 --room 1 --price_max 10000000
+
+# Со скачиванием фотографий
+python main.py --pages 2 --photos
+
+# С обходом Cloudflare
+python main.py --pages 2 --cloudscraper
+
+# Перепарсинг всех объявлений из БД (отслеживание цен)
+python main.py --reparse
+
+# Перепарсинг конкретного объявления
+python main.py --reparse 317927888,326123707
+```
+
+## Все CLI-параметры
+
+| Параметр | Описание |
+|---|---|
+| `--pages N` | Количество страниц для парсинга |
+| `--deal_type` | Тип сделки: `sale`, `rent_long`, `rent_short` |
+| `--offer_type` | Тип жилья: `flat`, `house`, ... |
+| `--room N` | Количество комнат |
+| `--price_min N` | Минимальная цена (₽) |
+| `--price_max N` | Максимальная цена (₽) |
+| `--no-details` | Не парсить детальные страницы |
+| `--delay N` | Задержка между запросами (сек) |
+| `--reparse` | Перепарсить все объявления из БД |
+| `--reparse ID,ID2` | Перепарсить конкретные объявления |
+| `--photos` | Скачивать фотографии |
+| `--cloudscraper` | Использовать cloudscraper для обхода Cloudflare |
+
+## Структура проекта
+
+```
+cian-parser/
+├── main.py                  # Точка входа, CLI интерфейс
+├── config.py                # Настройки (город, фильтры, прокси, лимиты)
+├── requirements.txt         # Зависимости
+│
+├── scraper/
+│   ├── session_manager.py   # HTTP-сессии, User-Agent, прокси, cloudscraper
+│   ├── list_page.py         # Парсинг страницы списка объявлений
+│   ├── detail_page.py       # Парсинг детальной страницы (новостройка + вторичка)
+│   └── photos.py            # Скачивание фотографий
+│
+├── models/
+│   └── listing.py           # Dataclass-модель объявления
+│
+├── storage/
+│   ├── json_storage.py      # Сохранение в JSON
+│   ├── csv_storage.py       # Сохранение в CSV
+│   └── db_storage.py        # SQLite БД с историей цен
+│
+└── output/                  # Результаты парсинга (создаётся автоматически)
+    ├── cian_sale_flat_YYYYMMDD_HHMMSS.json
+    ├── cian_sale_flat_YYYYMMDD_HHMMSS.csv
+    ├── cian.db
+    └── photos/
+        └── {listing_id}/
+            ├── photo_1.jpg
+            └── ...
+```
+
+## Модель данных
+
+Каждое объявление (`Listing`) содержит:
+
+- `id`, `url`, `title`, `price`, `price_per_sqm`
+- `deal_type` (sale / rent_long / rent_short)
+- `room_count`, `total_area`, `living_area`, `kitchen_area`
+- `floor`, `total_floors`
+- `address` — город, район, улица, дом, полный адрес
+- `metro` — станция, время пешком (мин)
+- `residential_complex` — название ЖК
+- `description` — полное описание
+- `features` — дополнительные характеристики
+- `photos` — count, urls, paths (локальные файлы)
+- `author` — имя, тип (developer / agent / owner)
+- `scraped_at` — время парсинга
+
+## SQLite БД
+
+### Таблицы
+
+- **listings** — объявления (основные данные)
+- **price_history** — история цен для каждого объявления
+
+### Возможности
+
+- **Дедупликация**: при повторном парсинге объявление обновляется, а не дублируется
+- **Отслеживание цен**: при каждом обновлении фиксируется текущая цена
+- **Алерт по изменению цен**: при изменении цены — логирование в консоли
+- **Перепарсинг**: можно перепарсить все объявления из БД или конкретные по ID
+
+### Примеры SQL-запросов
+
+```sql
+-- История цен конкретного объявления
+SELECT * FROM price_history WHERE listing_id = '317927888' ORDER BY recorded_at;
+
+-- Объявления с изменениями цен
+SELECT DISTINCT l.id, l.title, l.price as current_price
+FROM listings l
+JOIN price_history ph ON ph.listing_id = l.id
+WHERE l.price != (SELECT MIN(price) FROM price_history WHERE listing_id = l.id);
+
+-- Статистика по районам
+SELECT district, COUNT(*) as count, AVG(price) as avg_price
+FROM listings WHERE district != ''
+GROUP BY district ORDER BY avg_price;
+
+-- Самые дешёвые / дорогие
+SELECT * FROM listings WHERE price IS NOT NULL ORDER BY price ASC LIMIT 10;
+```
+
+## Настройки (config.py)
+
+| Параметр | Значение по умолчанию | Описание |
+|---|---|---|
+| `CITY` | Москва | Город |
+| `REGION_ID` | 1 | ID региона CIAN (Москва = 1) |
+| `DEAL_TYPE` | sale | Тип сделки |
+| `OFFER_TYPE` | flat | Тип жилья |
+| `MAX_PAGES` | 4 | Страниц для парсинга |
+| `MIN_DELAY` / `MAX_DELAY` | 3.0 / 5.0 | Задержка между запросами (сек) |
+| `PROXIES` | None | Прокси |
+| `OUTPUT_FORMAT` | json,csv | Форматы вывода |
+| `PARSE_DETAILS` | True | Парсить детали |
+
+## Ключевые селекторы CIAN
+
+CIAN использует хэшированные CSS-классы, но `data-*` атрибуты стабильны:
+
+- `data-testid="offer-card"` — карточка объявления
+- `data-mark="OfferTitle"` — заголовок
+- `data-mark="MainPrice"` — цена
+- `data-testid="price-amount"` — цена (работает для новостройки и вторички)
+- `data-name="AddressContainer"` — адрес
+- `data-name="OfferSummaryInfoLayout"` — характеристики
+- `data-name="Description"` — описание
+- `data-name="UndergroundList"` — метро
+- `data-name="OfferGallery"` — фото
+
+## Зависимости
+
+- `requests` — HTTP-запросы
+- `beautifulsoup4` + `lxml` — парсинг HTML
+- `cloudscraper` — обход Cloudflare (опционально)
+
+## Лицензия
+
+MIT
