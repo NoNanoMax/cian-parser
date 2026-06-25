@@ -1,5 +1,6 @@
 """Хранение объявлений в SQLite с отслеживанием истории цен."""
 
+import os
 import sqlite3
 import logging
 from pathlib import Path
@@ -54,7 +55,10 @@ CREATE INDEX IF NOT EXISTS idx_listings_last_seen ON listings(last_seen_at);
 class DBStorage:
     """SQLite-хранилище с историей цен."""
 
-    def __init__(self, db_path: str = "output/cian.db"):
+    def __init__(self, db_path: str | None = None):
+        if db_path is None:
+            from config import DB_DIR
+            db_path = os.path.join(DB_DIR, "cian.db")
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(self.db_path))

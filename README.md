@@ -1,6 +1,6 @@
 # CIAN Parser — парсер объявлений о недвижимости
 
-Полнофункциональный парсер объявлений с [cian.ru](https://cian.ru). Парсит квартиры на продажу (новостройки и вторичку) с детальной информацией, фотографиями, историей цен и сохранением в JSON / CSV / SQLite.
+Полнофункциональный парсер объявлений с [cian.ru](https://cian.ru). Парсит квартиры на продажу (новостройки, вторичку, апартаменты) с детальной информацией, фотографиями, историей цен и сохранением в JSON / CSV / SQLite.
 
 **Работает без JS** — `requests` + `BeautifulSoup`, опционально `cloudscraper` для обхода Cloudflare.
 
@@ -8,8 +8,8 @@
 
 ## Возможности
 
-- ✅ Парсинг страницы списка объявлений
-- ✅ Полноценный парсинг детальных страниц (новостройки + вторичка — единый парсер)
+- ✅ Парсинг страницы списка объявлений (~28 карточек на страницу)
+- ✅ Полноценный парсинг детальных страниц (новостройки + вторичка + апартаменты — единый парсер)
 - ✅ Скачивание фотографий (с фильтрацией SVG-плейсхолдеров)
 - ✅ Сохранение в **JSON**, **CSV** и **SQLite**
 - ✅ SQLite БД с дедупликацией и историей цен
@@ -32,6 +32,8 @@ pip install -r requirements.txt
 ## Быстрый старт
 
 ```bash
+cd cian-parser
+
 # 4 страницы, Москва, квартиры на продажу, с деталями
 python main.py
 
@@ -74,34 +76,39 @@ python main.py --reparse 317927888,326123707
 ## Структура проекта
 
 ```
-cian-parser/
-├── main.py                  # Точка входа, CLI интерфейс
-├── config.py                # Настройки (город, фильтры, прокси, лимиты)
-├── requirements.txt         # Зависимости
+cian/
+├── output/                      # Результаты парсинга (создаётся автоматически)
+│   ├── cian_sale_flat_YYYYMMDD_HHMMSS.json
+│   ├── cian_sale_flat_YYYYMMDD_HHMMSS.csv
+│   └── photos/
+│       └── {listing_id}/
+│           ├── photo_1.jpg
+│           └── ...
 │
-├── scraper/
-│   ├── session_manager.py   # HTTP-сессии, User-Agent, прокси, cloudscraper
-│   ├── list_page.py         # Парсинг страницы списка объявлений
-│   ├── detail_page.py       # Парсинг детальной страницы (новостройка + вторичка)
-│   └── photos.py            # Скачивание фотографий
+├── data/                        # Данные (создаётся автоматически)
+│   └── cian.db                  # SQLite БД
 │
-├── models/
-│   └── listing.py           # Dataclass-модель объявления
-│
-├── storage/
-│   ├── json_storage.py      # Сохранение в JSON
-│   ├── csv_storage.py       # Сохранение в CSV
-│   └── db_storage.py        # SQLite БД с историей цен
-│
-└── output/                  # Результаты парсинга (создаётся автоматически)
-    ├── cian_sale_flat_YYYYMMDD_HHMMSS.json
-    ├── cian_sale_flat_YYYYMMDD_HHMMSS.csv
-    ├── cian.db
-    └── photos/
-        └── {listing_id}/
-            ├── photo_1.jpg
-            └── ...
+└── cian-parser/                 # Код проекта
+    ├── main.py                  # Точка входа, CLI интерфейс
+    ├── config.py                # Настройки (город, фильтры, прокси, лимиты)
+    ├── requirements.txt         # Зависимости
+    │
+    ├── scraper/
+    │   ├── session_manager.py   # HTTP-сессии, User-Agent, прокси, cloudscraper
+    │   ├── list_page.py         # Парсинг страницы списка объявлений
+    │   ├── detail_page.py       # Парсинг детальной страницы (новостройка + вторичка)
+    │   └── photos.py            # Скачивание фотографий
+    │
+    ├── models/
+    │   └── listing.py           # Dataclass-модель объявления
+    │
+    └── storage/
+        ├── json_storage.py      # Сохранение в JSON
+        ├── csv_storage.py       # Сохранение в CSV
+        └── db_storage.py        # SQLite БД с историей цен
 ```
+
+> **Примечание:** Данные (JSON, CSV, фото, БД) хранятся в директориях `output/` и `data/` на уровень выше `cian-parser/`, чтобы не засорять рабочую копию. Пути настраиваются в `config.py` через `OUTPUT_DIR` и `DB_DIR`.
 
 ## Модель данных
 
@@ -166,6 +173,8 @@ SELECT * FROM listings WHERE price IS NOT NULL ORDER BY price ASC LIMIT 10;
 | `MAX_PAGES` | 4 | Страниц для парсинга |
 | `MIN_DELAY` / `MAX_DELAY` | 3.0 / 5.0 | Задержка между запросами (сек) |
 | `PROXIES` | None | Прокси |
+| `OUTPUT_DIR` | `../output` | Директория для JSON/CSV/фото |
+| `DB_DIR` | `../data` | Директория для БД |
 | `OUTPUT_FORMAT` | json,csv | Форматы вывода |
 | `PARSE_DETAILS` | True | Парсить детали |
 
@@ -182,6 +191,13 @@ CIAN использует хэшированные CSS-классы, но `data-
 - `data-name="Description"` — описание
 - `data-name="UndergroundList"` — метро
 - `data-name="OfferGallery"` — фото
+- `data-name="OfferFactsInSidebar"` — дополнительные факты
+
+## Известные ограничения
+
+- **Автор объявления** — не парсится, потому что CIAN подгружает этот блок через JavaScript (SSR не содержит данные). Без JS-рендеринга (Selenium/Playwright) получить автора невозможно.
+- **residential_complex** — может быть пустым, если в объявлении нет ЖК (например, отдельный дом).
+- **Парсинг аренды** (rent_long / rent_short) — технически поддерживается, но не протестирован.
 
 ## Зависимости
 

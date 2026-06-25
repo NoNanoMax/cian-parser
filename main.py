@@ -200,7 +200,7 @@ def run(
     # --- Сохранение в файлы ---
     if all_listings:
         timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        output_prefix = f"output/cian_{config.DEAL_TYPE}_{config.OFFER_TYPE}_{timestamp}"
+        output_prefix = f"{config.OUTPUT_DIR}/cian_{config.DEAL_TYPE}_{config.OFFER_TYPE}_{timestamp}"
 
         if "json" in config.OUTPUT_FORMAT:
             save_json(all_listings, output_prefix)

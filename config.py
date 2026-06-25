@@ -34,8 +34,11 @@ FILTERS = {
 }
 
 # --- Вывод ---
-OUTPUT_DIR = os.path.join(os.path.dirname(__file__), "output")
+# OUTPUT_DIR и DB_DIR по умолчанию — на уровень выше cian-parser (в cian/)
+_BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUTPUT_DIR = os.path.join(_BASE_DIR, "output")
 OUTPUT_FORMAT = "json,csv"  # json, csv, или json,csv
+DB_DIR = os.path.join(_BASE_DIR, "data")
 
 # --- Парсинг ---
 PARSE_DETAILS = True  # Заходить ли на детальные страницы
