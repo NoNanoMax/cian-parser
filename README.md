@@ -18,6 +18,8 @@
 - ✅ Обход Cloudflare через `cloudscraper`
 - ✅ Прокси-задел
 - ✅ CLI с фильтрами (комнаты, цена, тип сделки)
+- ✅ **REST API** (FastAPI) для интеграции с другими программами
+- ✅ **Python API** (библиотека `CianParser`)
 
 ---
 
@@ -29,7 +31,9 @@ cd cian-parser
 pip install -r requirements.txt
 ```
 
-## Быстрый старт
+---
+
+## 1. CLI — командная строка
 
 ```bash
 cd cian-parser
@@ -56,7 +60,7 @@ python main.py --reparse
 python main.py --reparse 317927888,326123707
 ```
 
-## Все CLI-параметры
+### Все CLI-параметры
 
 | Параметр | Описание |
 |---|---|
@@ -73,6 +77,233 @@ python main.py --reparse 317927888,326123707
 | `--photos` | Скачивать фотографии |
 | `--cloudscraper` | Использовать cloudscraper для обхода Cloudflare |
 
+---
+
+## 2. Python API — использование как библиотека
+
+```python
+from api import CianParser
+
+# Создаём парсер
+parser = CianParser(
+    region=1,               # Москва
+    deal_type="sale",       # продажа
+    offer_type="flat",      # квартиры
+    min_delay=3.0,
+    max_delay=5.0,
+)
+
+# Поиск: 2 страницы, 1-комнатные, до 10 млн, с деталями
+listings = parser.search(
+    pages=2,
+    room=1,
+    price_max=10000000,
+    parse_details=True,
+    download_photos_flag=False,
+)
+
+# Статистика
+stats = parser.get_stats()
+print(f"В БД: {stats['total_listings']} объявлений")
+
+# Получить объявления из БД с пагинацией
+result = parser.get_listings(offset=0, limit=10, sort_by="price", sort_order="ASC")
+for listing in result["listings"]:
+    print(f"#{listing['id']}: {listing['title']} — {listing['price']:,} ₽")
+
+# Одно объявление
+listing = parser.get_listing_by_id("317927888")
+
+# История цен
+history = parser.get_price_history("317927888")
+
+# Перепарсинг конкретного объявления
+updated = parser.reparse(["317927888", "326123707"])
+
+# Перепарсинг всех из БД
+all_updated = parser.reparse_all()
+
+# Сохранить в файлы
+paths = parser.save_to_files(listings, fmt="json,csv")
+
+# Закрыть
+parser.close()
+```
+
+### Методы `CianParser`
+
+| Метод | Описание |
+|---|---|
+| `search(pages, room, price_min, price_max, parse_details, download_photos_flag)` | Поиск объявлений на CIAN |
+| `get_listing(listing_id, deal_type, download_photos_flag)` | Парсинг одного объявления |
+| `reparse(listing_ids, deal_type, download_photos_flag)` | Перепарсинг по ID |
+| `reparse_all(download_photos_flag)` | Перепарсинг всех из БД |
+| `get_listings(offset, limit, sort_by, sort_order)` | Список из БД с пагинацией |
+| `get_listing_by_id(listing_id)` | Одно объявление из БД |
+| `get_price_history(listing_id)` | История цен |
+| `get_stats()` | Статистика по БД |
+| `save_to_files(listings, fmt)` | Сохранение в JSON/CSV |
+| `close()` | Закрыть БД |
+
+---
+
+## 3. REST API — HTTP-сервер
+
+Запуск:
+
+```bash
+cd cian-parser
+
+# Обычный запуск
+python server.py
+
+# Кастомный порт
+python server.py --port 9000
+```
+
+После запуска откройте [http://localhost:8000/docs](http://localhost:8000/docs) — интерактивная документация Swagger UI.
+
+### Эндпоинты
+
+#### `GET /api/health` — проверка здоровья
+
+```bash
+curl http://localhost:8000/api/health
+# {"status": "ok", "db_path": "...", "total_listings": 37}
+```
+
+#### `POST /api/search` — запустить поиск
+
+```bash
+curl -X POST http://localhost:8000/api/search \
+  -H "Content-Type: application/json" \
+  -d '{
+    "pages": 2,
+    "room": 1,
+    "price_max": 10000000,
+    "parse_details": true,
+    "download_photos": false
+  }'
+```
+
+**Параметры тела запроса:**
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `pages` | int | 1 | Количество страниц (1–50) |
+| `room` | int | null | Количество комнат |
+| `price_min` | int | null | Мин. цена (₽) |
+| `price_max` | int | null | Макс. цена (₽) |
+| `parse_details` | bool | true | Парсить детали |
+| `download_photos` | bool | false | Скачивать фото |
+
+**Ответ:**
+
+```json
+{
+  "parsed": 28,
+  "new": 0,
+  "updated": 0,
+  "price_changes": 0,
+  "total_in_db": 37,
+  "listings": [ ... ]
+}
+```
+
+#### `GET /api/listings` — получить объявления из БД
+
+```bash
+# Первые 10 самых дешёвых
+curl "http://localhost:8000/api/listings?limit=10&sort_by=price&sort_order=ASC"
+
+# Пагинация: страницы с 20 по 40
+curl "http://localhost:8000/api/listings?offset=20&limit=20"
+```
+
+**Параметры запроса:**
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `offset` | int | 0 | Смещение |
+| `limit` | int | 50 | Лимит (1–200) |
+| `sort_by` | string | last_seen_at | Поле сортировки |
+| `sort_order` | string | DESC | ASC или DESC |
+
+**Доступные поля сортировки:** `id`, `price`, `total_area`, `room_count`, `first_seen_at`, `last_seen_at`
+
+**Ответ:**
+
+```json
+{
+  "listings": [ ... ],
+  "total": 37,
+  "offset": 0,
+  "limit": 50
+}
+```
+
+#### `GET /api/listings/{id}` — одно объявление
+
+```bash
+curl http://localhost:8000/api/listings/317927888
+```
+
+**Ответ:** полное объявление как JSON-объект (или 404).
+
+#### `GET /api/listings/{id}/price-history` — история цен
+
+```bash
+curl http://localhost:8000/api/listings/317927888/price-history
+```
+
+**Ответ:**
+
+```json
+{
+  "listing_id": "317927888",
+  "history": [
+    {"id": 1, "listing_id": "317927888", "price": 44426100, "price_per_sqm": 955400, "recorded_at": "2026-06-25T22:51:01"},
+    {"id": 2, "listing_id": "317927888", "price": 44426100, "price_per_sqm": 955400, "recorded_at": "2026-06-25T22:59:55"}
+  ]
+}
+```
+
+#### `POST /api/listings/{id}/reparse` — перепарсить одно объявление
+
+```bash
+curl -X POST http://localhost:8000/api/listings/317927888/reparse \
+  -H "Content-Type: application/json" \
+  -d '{"download_photos": false}'
+```
+
+**Ответ:** обновлённое объявление + история цен.
+
+#### `POST /api/reparse-all` — перепарсить все из БД
+
+```bash
+curl -X POST http://localhost:8000/api/reparse-all \
+  -H "Content-Type: application/json" \
+  -d '{"download_photos": false}'
+```
+
+**Ответ:**
+
+```json
+{
+  "parsed": 37,
+  "total_in_db": 37
+}
+```
+
+#### `GET /api/stats` — статистика
+
+```bash
+curl http://localhost:8000/api/stats
+# {"total_listings": 37, "with_price_changes": 0}
+```
+
+---
+
 ## Структура проекта
 
 ```
@@ -88,27 +319,31 @@ cian/
 ├── data/                        # Данные (создаётся автоматически)
 │   └── cian.db                  # SQLite БД
 │
-└── cian-parser/                 # Код проекта
-    ├── main.py                  # Точка входа, CLI интерфейс
+└── cian-parser/                 # Код проекта (git-репозиторий)
+    ├── main.py                  # CLI — обёртка над api.py
+    ├── api.py                   # Python API: класс CianParser
+    ├── server.py                # REST API: FastAPI-сервер
     ├── config.py                # Настройки (город, фильтры, прокси, лимиты)
     ├── requirements.txt         # Зависимости
     │
-    ├── scraper/
+    ├── scraper/                 # Парсеры
     │   ├── session_manager.py   # HTTP-сессии, User-Agent, прокси, cloudscraper
     │   ├── list_page.py         # Парсинг страницы списка объявлений
     │   ├── detail_page.py       # Парсинг детальной страницы (новостройка + вторичка)
     │   └── photos.py            # Скачивание фотографий
     │
-    ├── models/
+    ├── models/                  # Модели данных
     │   └── listing.py           # Dataclass-модель объявления
     │
-    └── storage/
+    └── storage/                 # Хранение
         ├── json_storage.py      # Сохранение в JSON
         ├── csv_storage.py       # Сохранение в CSV
         └── db_storage.py        # SQLite БД с историей цен
 ```
 
 > **Примечание:** Данные (JSON, CSV, фото, БД) хранятся в директориях `output/` и `data/` на уровень выше `cian-parser/`, чтобы не засорять рабочую копию. Пути настраиваются в `config.py` через `OUTPUT_DIR` и `DB_DIR`.
+
+---
 
 ## Модель данных
 
@@ -126,6 +361,8 @@ cian/
 - `photos` — count, urls, paths (локальные файлы)
 - `author` — имя, тип (developer / agent / owner)
 - `scraped_at` — время парсинга
+
+---
 
 ## SQLite БД
 
@@ -162,6 +399,8 @@ GROUP BY district ORDER BY avg_price;
 SELECT * FROM listings WHERE price IS NOT NULL ORDER BY price ASC LIMIT 10;
 ```
 
+---
+
 ## Настройки (config.py)
 
 | Параметр | Значение по умолчанию | Описание |
@@ -178,6 +417,8 @@ SELECT * FROM listings WHERE price IS NOT NULL ORDER BY price ASC LIMIT 10;
 | `OUTPUT_FORMAT` | json,csv | Форматы вывода |
 | `PARSE_DETAILS` | True | Парсить детали |
 
+---
+
 ## Ключевые селекторы CIAN
 
 CIAN использует хэшированные CSS-классы, но `data-*` атрибуты стабильны:
@@ -193,17 +434,25 @@ CIAN использует хэшированные CSS-классы, но `data-
 - `data-name="OfferGallery"` — фото
 - `data-name="OfferFactsInSidebar"` — дополнительные факты
 
+---
+
 ## Известные ограничения
 
 - **Автор объявления** — не парсится, потому что CIAN подгружает этот блок через JavaScript (SSR не содержит данные). Без JS-рендеринга (Selenium/Playwright) получить автора невозможно.
 - **residential_complex** — может быть пустым, если в объявлении нет ЖК (например, отдельный дом).
 - **Парсинг аренды** (rent_long / rent_short) — технически поддерживается, но не протестирован.
 
+---
+
 ## Зависимости
 
 - `requests` — HTTP-запросы
 - `beautifulsoup4` + `lxml` — парсинг HTML
 - `cloudscraper` — обход Cloudflare (опционально)
+- `fastapi` + `uvicorn` — REST API-сервер (опционально)
+- `pydantic` — валидация данных в API (опционально)
+
+---
 
 ## Лицензия
 

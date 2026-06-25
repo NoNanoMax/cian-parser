@@ -1,5 +1,5 @@
 """
-CIAN Parser — парсер объявлений о недвижимости.
+CIAN Parser — CLI-обёртка над api.py.
 
 Использование:
     python main.py                          # по умолчанию (Москва, sale, flat)
@@ -13,19 +13,11 @@ CIAN Parser — парсер объявлений о недвижимости.
 """
 
 import argparse
-import datetime
 import logging
 import sys
 import time
 
-from scraper.session_manager import SessionManager
-from scraper.list_page import parse_list_page
-from scraper.detail_page import parse_detail_page
-from scraper.photos import download_photos
-from storage.json_storage import save_json
-from storage.csv_storage import save_csv
-from storage.db_storage import DBStorage
-from models.listing import Listing
+from api import CianParser
 
 import config
 
@@ -36,187 +28,6 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S",
 )
 logger = logging.getLogger("cian")
-
-
-def build_search_url(page: int = 1) -> str:
-    """Составить URL поиска по конфигy."""
-    params = {
-        "engine_version": 2,
-        "p": page,
-        "region": config.REGION_ID,
-        "deal_type": config.DEAL_TYPE,
-        "offer_type": config.OFFER_TYPE,
-    }
-    params.update(config.FILTERS)
-    query = "&".join(f"{k}={v}" for k, v in params.items())
-    return f"https://www.cian.ru/cat.php?{query}"
-
-
-def reparse_listings(listing_ids: list[str], session: SessionManager, download_photos_flag: bool = False) -> list[Listing]:
-    """Перепарсить конкретные объявления по ID."""
-    results = []
-    for lid in listing_ids:
-        url = f"https://www.cian.ru/sale/flat/{lid}/"
-        logger.info("Перепарсинг #%s: %s", lid, url)
-
-        resp = session.get(url)
-        if not resp:
-            logger.warning("Не удалось загрузить #%s", lid)
-            continue
-
-        listing = Listing(id=lid, url=url, deal_type="sale")
-        listing = parse_detail_page(resp.text, listing)
-        listing.scraped_at = datetime.datetime.now().isoformat()
-
-        # Скачивание фото
-        if download_photos_flag and listing.photos and listing.photos.urls:
-            paths = download_photos(
-                listing.photos.urls,
-                config.OUTPUT_DIR,
-                listing.id,
-                session.session,
-            )
-            listing.photos.paths = paths
-
-        results.append(listing)
-
-    return results
-
-
-def run(
-    pages: int = None,
-    parse_details: bool = None,
-    listing_ids: list[str] | None = None,
-    download_photos_flag: bool = False,
-    use_cloudscraper: bool = False,
-):
-    """Основной цикл парсинга."""
-    if pages is None:
-        pages = config.MAX_PAGES
-    if parse_details is None:
-        parse_details = config.PARSE_DETAILS
-
-    session = SessionManager(
-        proxies=config.PROXIES,
-        min_delay=config.MIN_DELAY,
-        max_delay=config.MAX_DELAY,
-        use_cloudscraper=use_cloudscraper,
-    )
-    db = DBStorage()
-
-    all_listings: list[Listing] = []
-    start_time = time.time()
-
-    # --- Режим перепарсинга ---
-    if listing_ids:
-        logger.info("=" * 60)
-        logger.info("Режим перепарсинга: %d объявлений", len(listing_ids))
-        all_listings = reparse_listings(listing_ids, session, download_photos_flag)
-    else:
-        # --- Обычный режим ---
-        for page in range(1, pages + 1):
-            url = build_search_url(page)
-            logger.info("=" * 60)
-            logger.info("Страница %d: %s", page, url)
-
-            resp = session.get(url)
-            if not resp:
-                logger.error("Не удалось загрузить страницу %d, пропускаем", page)
-                continue
-
-            # Парсим карточки
-            listings = parse_list_page(resp.text)
-            if not listings:
-                logger.warning("На странице %d не найдено объявлений, стоп", page)
-                break
-
-            logger.info("Страница %d: %d объявлений", page, len(listings))
-
-            # Детальный парсинг
-            if parse_details:
-                for i, listing in enumerate(listings):
-                    logger.info("[%d/%d] Парсинг: #%s %s", i + 1, len(listings), listing.id, listing.url)
-
-                    detail_resp = session.get(listing.url)
-                    if detail_resp:
-                        listing = parse_detail_page(detail_resp.text, listing)
-                    else:
-                        logger.warning("Не удалось загрузить детальную страницу: #%s", listing.id)
-
-                    listing.scraped_at = datetime.datetime.now().isoformat()
-
-                    # Скачивание фото
-                    if download_photos_flag and listing.photos and listing.photos.urls:
-                        paths = download_photos(
-                            listing.photos.urls,
-                            config.OUTPUT_DIR,
-                            listing.id,
-                            session.session,
-                        )
-                        listing.photos.paths = paths
-
-            all_listings.extend(listings)
-
-    # --- Сохранение в БД и отчёт ---
-    new_count = 0
-    update_count = 0
-    price_changes = []
-
-    for listing in all_listings:
-        result = db.upsert(listing)
-        if result["action"] == "insert":
-            new_count += 1
-        else:
-            update_count += 1
-            if result["price_changed"]:
-                history = db.get_price_history(listing.id)
-                price_changes.append({
-                    "id": listing.id,
-                    "url": listing.url,
-                    "title": listing.title,
-                    "old_price": history[-2]["price"] if len(history) >= 2 else "N/A",
-                    "new_price": history[-1]["price"],
-                    "history": history,
-                })
-
-    elapsed = time.time() - start_time
-    db_stats = db.get_stats()
-
-    logger.info("=" * 60)
-    logger.info("Результаты за %.1f сек:", elapsed)
-    logger.info("  Спаршено:   %d", len(all_listings))
-    logger.info("  Новых:      %d", new_count)
-    logger.info("  Обновлено:  %d", update_count)
-    logger.info("  В БД всего: %d", db_stats["total_listings"])
-
-    if price_changes:
-        logger.info("=" * 60)
-        logger.info("💰 ИЗМЕНЕНИЯ ЦЕН: %d", len(price_changes))
-        for pc in price_changes:
-            old = f"{pc['old_price']:,}" if pc["old_price"] != "N/A" else "N/A"
-            new = f"{pc['new_price']:,}"
-            logger.info("  #%s | %s | %s → %s", pc["id"], pc["title"][:60], old, new)
-
-    # --- Сохранение в файлы ---
-    if all_listings:
-        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        output_prefix = f"{config.OUTPUT_DIR}/cian_{config.DEAL_TYPE}_{config.OFFER_TYPE}_{timestamp}"
-
-        if "json" in config.OUTPUT_FORMAT:
-            save_json(all_listings, output_prefix)
-        if "csv" in config.OUTPUT_FORMAT:
-            save_csv(all_listings, output_prefix)
-
-        # Статистика
-        prices = [l.price for l in all_listings if l.price]
-        if prices:
-            avg_price = sum(prices) / len(prices)
-            logger.info("Средняя цена: %.0f ₽", avg_price)
-            logger.info("Мин цена: %.0f ₽", min(prices))
-            logger.info("Макс цена: %.0f ₽", max(prices))
-
-    db.close()
-    return all_listings
 
 
 def main():
@@ -243,48 +54,60 @@ def main():
 
     args = parser.parse_args()
 
-    # Применяем аргументы
-    if args.pages:
-        config.MAX_PAGES = args.pages
-    if args.deal_type:
-        config.DEAL_TYPE = args.deal_type
-    if args.offer_type:
-        config.OFFER_TYPE = args.offer_type
-    if args.room:
-        config.FILTERS["room1"] = args.room
-        config.FILTERS["room2"] = args.room
-    if args.price_min:
-        config.FILTERS["price_min"] = args.price_min
-    if args.price_max:
-        config.FILTERS["price_max"] = args.price_max
-    if args.delay:
-        config.MIN_DELAY = args.delay
-        config.MAX_DELAY = args.delay
-
+    # Параметры
+    pages = args.pages or config.MAX_PAGES
     parse_details = not args.no_details
-    listing_ids = None
+    delay = args.delay if args.delay else None
 
-    # Режим перепарсинга
-    if args.reparse:
-        db = DBStorage()
-        if args.reparse == "all":
-            rows = db.conn.execute("SELECT id FROM listings").fetchall()
-            listing_ids = [r["id"] for r in rows]
-            logger.info("Перепарсинг всех %d объявлений из БД", len(listing_ids))
-        else:
-            listing_ids = [x.strip() for x in args.reparse.split(",")]
-            logger.info("Перепарсинг %d объявлений: %s", len(listing_ids), listing_ids)
-        db.close()
-
-    listings = run(
-        parse_details=parse_details,
-        listing_ids=listing_ids,
-        download_photos_flag=args.photos,
+    # Создаём парсер
+    p = CianParser(
+        deal_type=args.deal_type,
+        offer_type=args.offer_type,
+        min_delay=delay,
+        max_delay=delay,
         use_cloudscraper=args.cloudscraper,
     )
 
+    start_time = time.time()
+
+    # --- Режим перепарсинга ---
+    if args.reparse:
+        if args.reparse == "all":
+            listings = p.reparse_all(download_photos_flag=args.photos)
+        else:
+            listing_ids = [x.strip() for x in args.reparse.split(",")]
+            logger.info("Перепарсинг %d объявлений: %s", len(listing_ids), listing_ids)
+            listings = p.reparse(listing_ids, download_photos_flag=args.photos)
+    else:
+        # --- Обычный режим ---
+        listings = p.search(
+            pages=pages,
+            room=args.room,
+            price_min=args.price_min,
+            price_max=args.price_max,
+            parse_details=parse_details,
+            download_photos_flag=args.photos,
+        )
+
+    # --- Сохранение в файлы ---
     if listings:
-        logger.info("Готово! Спаршено %d объявлений.", len(listings))
+        paths = p.save_to_files(listings)
+        if paths:
+            for path in paths:
+                logger.info("Сохранено: %s", path)
+
+        # Статистика
+        prices = [l.price for l in listings if l.price]
+        if prices:
+            logger.info("Средняя цена: %.0f ₽", sum(prices) / len(prices))
+            logger.info("Мин цена: %.0f ₽", min(prices))
+            logger.info("Макс цена: %.0f ₽", max(prices))
+
+    elapsed = time.time() - start_time
+    p.close()
+
+    if listings:
+        logger.info("Готово! Спаршено %d объявлений за %.1f сек.", len(listings), elapsed)
     else:
         logger.error("Не удалось спарсить ни одного объявления.")
         sys.exit(1)
