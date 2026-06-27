@@ -10,11 +10,28 @@ logger = logging.getLogger(__name__)
 
 # Заголовки CSV
 HEADERS = [
-    "id", "url", "title", "price", "price_per_sqm", "deal_type",
-    "room_count", "total_area", "living_area", "kitchen_area",
-    "floor", "total_floors", "city", "district", "residential_complex",
-    "metro_station", "metro_walk_minutes", "description",
-    "author_name", "author_type", "photo_count", "scraped_at",
+    "id",
+    "url",
+    "title",
+    "price",
+    "price_per_sqm",
+    "deal_type",
+    "room_count",
+    "total_area",
+    "living_area",
+    "kitchen_area",
+    "floor",
+    "total_floors",
+    "city",
+    "district",
+    "residential_complex",
+    "metro_station",
+    "metro_walk_minutes",
+    "description",
+    "author_name",
+    "author_type",
+    "photo_count",
+    "scraped_at",
 ]
 
 

@@ -1,0 +1,34 @@
+[project]
+name = "cian-parser"
+version = "1.0.0"
+description = "Парсер объявлений с cian.ru"
+requires-python = ">=3.11"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+src = ["."]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort
+    "N",    # pep8-naming
+    "UP",   # pyupgrade
+    "SIM",  # simplify
+    "RUF",  # ruff-specific
+]
+ignore = [
+    "E501",   # line too long (ruff formatter handles this)
+    "RUF001", # ambiguous unicode character in string
+    "RUF002", # ambiguous character in docstring (код на русском)
+    "RUF003", # ambiguous character in comment (код на русском)
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "lf"

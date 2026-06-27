@@ -1,6 +1,4 @@
-from dataclasses import dataclass, field, asdict
-from datetime import datetime
-from typing import Optional
+from dataclasses import asdict, dataclass, field
 
 
 @dataclass
@@ -15,7 +13,7 @@ class Address:
 @dataclass
 class Metro:
     station: str = ""
-    walk_minutes: Optional[int] = None
+    walk_minutes: int | None = None
 
 
 @dataclass
@@ -38,36 +36,36 @@ class Listing:
     id: str = ""
     url: str = ""
     title: str = ""
-    price: Optional[int] = None
-    price_per_sqm: Optional[int] = None
+    price: int | None = None
+    price_per_sqm: int | None = None
     deal_type: str = ""  # "sale" / "rent_long" / "rent_short"
-    room_count: Optional[int] = None
-    total_area: Optional[float] = None
-    living_area: Optional[float] = None
-    kitchen_area: Optional[float] = None
-    floor: Optional[int] = None
-    total_floors: Optional[int] = None
+    room_count: int | None = None
+    total_area: float | None = None
+    living_area: float | None = None
+    kitchen_area: float | None = None
+    floor: int | None = None
+    total_floors: int | None = None
 
-    address: Optional[Address] = None
-    metro: Optional[Metro] = None
+    address: Address | None = None
+    metro: Metro | None = None
     residential_complex: str = ""
 
     # Convenience attrs, set from list_page before detail parsing
     city: str = ""
     district: str = ""
     metro_station: str = ""
-    metro_walk_minutes: Optional[int] = None
+    metro_walk_minutes: int | None = None
     photo_url: str = ""
 
     description: str = ""
     features: list[str] = field(default_factory=list)
-    photos: Optional[Photos] = None
+    photos: Photos | None = None
 
-    author: Optional[Author] = None
+    author: Author | None = None
 
-    published_date: Optional[str] = None
-    updated_date: Optional[str] = None
-    scraped_at: Optional[str] = None
+    published_date: str | None = None
+    updated_date: str | None = None
+    scraped_at: str | None = None
 
     def to_dict(self) -> dict:
         """Конвертировать в dict для JSON/CSV."""

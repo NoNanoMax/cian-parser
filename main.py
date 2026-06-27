@@ -17,9 +17,8 @@ import logging
 import sys
 import time
 
-from api import CianParser
-
 import config
+from api import CianParser
 
 # --- Логирование ---
 logging.basicConfig(
@@ -43,9 +42,11 @@ def main():
 
     # Режим перепарсинга
     parser.add_argument(
-        "--reparse", nargs="?", const="all", default=None,
-        help="Перепарсить объявления. --reparse (без аргумента) = все из БД, "
-             "--reparse ID,ID2 = конкретные объявления",
+        "--reparse",
+        nargs="?",
+        const="all",
+        default=None,
+        help="Перепарсить объявления. --reparse (без аргумента) = все из БД, --reparse ID,ID2 = конкретные объявления",
     )
 
     # Дополнительные опции
@@ -97,7 +98,7 @@ def main():
                 logger.info("Сохранено: %s", path)
 
         # Статистика
-        prices = [l.price for l in listings if l.price]
+        prices = [listing.price for listing in listings if listing.price]
         if prices:
             logger.info("Средняя цена: %.0f ₽", sum(prices) / len(prices))
             logger.info("Мин цена: %.0f ₽", min(prices))

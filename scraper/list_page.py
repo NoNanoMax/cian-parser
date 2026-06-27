@@ -1,7 +1,8 @@
 """Парсер страницы списка объявлений CIAN."""
 
-import re
 import logging
+import re
+
 from bs4 import BeautifulSoup
 
 from models.listing import Listing

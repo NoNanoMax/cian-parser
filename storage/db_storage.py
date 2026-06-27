@@ -1,10 +1,10 @@
 """Хранение объявлений в SQLite с отслеживанием истории цен."""
 
+import logging
 import os
 import sqlite3
-import logging
-from pathlib import Path
 from datetime import datetime
+from pathlib import Path
 
 from models.listing import Listing
 
@@ -58,6 +58,7 @@ class DBStorage:
     def __init__(self, db_path: str | None = None):
         if db_path is None:
             from config import DB_DIR
+
             db_path = os.path.join(DB_DIR, "cian.db")
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -122,12 +123,23 @@ class DBStorage:
                     last_seen_at=?
                 WHERE id=?""",
                 (
-                    listing.url, listing.title, listing.price, listing.price_per_sqm,
-                    listing.deal_type, listing.room_count, listing.total_area,
-                    listing.living_area, listing.kitchen_area, listing.floor,
-                    listing.total_floors, listing.city, listing.district,
-                    listing.residential_complex, listing.metro_station,
-                    listing.metro_walk_minutes, listing.description,
+                    listing.url,
+                    listing.title,
+                    listing.price,
+                    listing.price_per_sqm,
+                    listing.deal_type,
+                    listing.room_count,
+                    listing.total_area,
+                    listing.living_area,
+                    listing.kitchen_area,
+                    listing.floor,
+                    listing.total_floors,
+                    listing.city,
+                    listing.district,
+                    listing.residential_complex,
+                    listing.metro_station,
+                    listing.metro_walk_minutes,
+                    listing.description,
                     listing.author.name if listing.author else None,
                     listing.author.type if listing.author else None,
                     listing.photos.count if listing.photos else 0,
@@ -147,17 +159,29 @@ class DBStorage:
                     first_seen_at, last_seen_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
-                    listing.id, listing.url, listing.title, listing.price,
-                    listing.price_per_sqm, listing.deal_type, listing.room_count,
-                    listing.total_area, listing.living_area, listing.kitchen_area,
-                    listing.floor, listing.total_floors, listing.city,
-                    listing.district, listing.residential_complex,
-                    listing.metro_station, listing.metro_walk_minutes,
+                    listing.id,
+                    listing.url,
+                    listing.title,
+                    listing.price,
+                    listing.price_per_sqm,
+                    listing.deal_type,
+                    listing.room_count,
+                    listing.total_area,
+                    listing.living_area,
+                    listing.kitchen_area,
+                    listing.floor,
+                    listing.total_floors,
+                    listing.city,
+                    listing.district,
+                    listing.residential_complex,
+                    listing.metro_station,
+                    listing.metro_walk_minutes,
                     listing.description,
                     listing.author.name if listing.author else None,
                     listing.author.type if listing.author else None,
                     listing.photos.count if listing.photos else 0,
-                    now, now,
+                    now,
+                    now,
                 ),
             )
             # Первая запись в историю

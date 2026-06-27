@@ -1,2 +1,10 @@
-__pycache__
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+.NOTES.md
 NOTES.md
+output/
+data/
+.venv/
+venv/

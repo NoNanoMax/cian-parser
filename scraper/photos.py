@@ -1,18 +1,14 @@
 """Модуль скачивания фотографий."""
 
-import os
 import logging
 from pathlib import Path
-from typing import List
 
 import requests
 
 logger = logging.getLogger(__name__)
 
 
-def download_photos(
-    urls: List[str], output_dir: str, listing_id: str, session: requests.Session
-) -> List[str]:
+def download_photos(urls: list[str], output_dir: str, listing_id: str, session: requests.Session) -> list[str]:
     """Скачать фотографии объявления и сохранить в папку.
 
     :param urls: список URL фотографий
@@ -27,7 +23,7 @@ def download_photos(
     photo_dir = Path(output_dir) / "photos" / listing_id
     photo_dir.mkdir(parents=True, exist_ok=True)
 
-    saved_paths: List[str] = []
+    saved_paths: list[str] = []
     # Фильтруем SVG-плейсхолдеры
     filtered_urls = [u for u in urls if not u.startswith("data:")]
     logger.info("Скачивание %d фото для #%s", len(filtered_urls), listing_id)

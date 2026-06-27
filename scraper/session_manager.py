@@ -1,8 +1,8 @@
 """Управление HTTP-сессиями с поддержкой cloudscraper для обхода Cloudflare."""
 
-import time
-import random
 import logging
+import random
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +63,7 @@ class SessionManager:
             logger.info("Сессия: cloudscraper (обход Cloudflare), UA: %s", ua[:50])
         else:
             import requests
+
             session = requests.Session()
             session.headers.update(headers)
             if self.proxies:
@@ -109,16 +110,19 @@ class SessionManager:
         """Попытка создать cloudscraper сессию."""
         try:
             import cloudscraper
+
             ua = random.choice(USER_AGENTS)
             session = cloudscraper.create_scraper(
                 browser={"browser": "chrome", "platform": "windows", "desktop": True},
                 delay=10,
             )
-            session.headers.update({
-                "User-Agent": ua,
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
-            })
+            session.headers.update(
+                {
+                    "User-Agent": ua,
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+                }
+            )
             if self.proxies:
                 session.proxies.update(self.proxies)
             logger.info("Переключились на cloudscraper!")

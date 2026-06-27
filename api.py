@@ -15,21 +15,24 @@ CIAN Parser — API-класс для использования как библ
 
 import datetime
 import logging
-import time
-from typing import Optional
-
-from scraper.session_manager import SessionManager
-from scraper.list_page import parse_list_page
-from scraper.detail_page import parse_detail_page
-from scraper.photos import download_photos
-from storage.json_storage import save_json
-from storage.csv_storage import save_csv
-from storage.db_storage import DBStorage
-from models.listing import Listing
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import config
+from models.listing import Listing
+from scraper.detail_page import parse_detail_page
+from scraper.list_page import parse_list_page
+from scraper.photos import download_photos
+from scraper.session_manager import SessionManager
+from storage.csv_storage import save_csv
+from storage.db_storage import DBStorage
+from storage.json_storage import save_json
 
 logger = logging.getLogger("cian")
+
+# --- Параллелизм ---
+DETAIL_WORKERS = 4  # воркеров для загрузки детальных страниц (оптимально по бенчмарку)
+LIST_PAGE_WORKERS = 4  # воркеров для загрузки страниц списка
+PARALLEL_DELAY = 0.5  # задержка между запросами в параллельном режиме (сек)
 
 
 class CianParser:
@@ -127,56 +130,102 @@ class CianParser:
 
         all_listings: list[Listing] = []
 
-        for page in range(1, pages + 1):
-            url = self.build_search_url(page, filters)
-            logger.info("=" * 60)
-            logger.info("Страница %d: %s", page, url)
+        # --- Шаг 1: Параллельная загрузка всех страниц списка ---
+        urls = [self.build_search_url(page, filters) for page in range(1, pages + 1)]
+        logger.info("=" * 60)
+        logger.info("Загрузка %d страниц списка (параллельно, %d воркеров)...", len(urls), LIST_PAGE_WORKERS)
 
-            resp = self.session.get(url)
-            if not resp:
-                logger.error("Не удалось загрузить страницу %d, пропускаем", page)
+        page_htmls = self._fetch_pages_parallel(urls, LIST_PAGE_WORKERS)
+
+        # --- Шаг 2: Парсинг страниц списка (последовательно — быстрее) ---
+        for page_idx, (url, html) in enumerate(zip(urls, page_htmls), 1):
+            if html is None:
+                logger.error("Не удалось загрузить страницу %d: %s", page_idx, url)
                 continue
 
-            listings = parse_list_page(resp.text)
+            logger.info("=" * 60)
+            logger.info("Страница %d: %s", page_idx, url)
+
+            listings = parse_list_page(html)
             if not listings:
-                logger.warning("На странице %d не найдено объявлений, стоп", page)
+                logger.warning("На странице %d не найдено объявлений, стоп", page_idx)
                 break
 
-            logger.info("Страница %d: %d объявлений", page, len(listings))
-
-            if parse_details:
-                for i, listing in enumerate(listings):
-                    logger.info("[%d/%d] Парсинг: #%s %s", i + 1, len(listings), listing.id, listing.url)
-
-                    detail_resp = self.session.get(listing.url)
-                    if detail_resp:
-                        listing = parse_detail_page(detail_resp.text, listing)
-                    else:
-                        logger.warning("Не удалось загрузить детальную страницу: #%s", listing.id)
-
-                    listing.scraped_at = datetime.datetime.now().isoformat()
-
-                    if download_photos_flag and listing.photos and listing.photos.urls:
-                        paths = download_photos(
-                            listing.photos.urls,
-                            self.output_dir,
-                            listing.id,
-                            self.session.session,
-                        )
-                        listing.photos.paths = paths
-
+            logger.info("Страница %d: %d объявлений", page_idx, len(listings))
             all_listings.extend(listings)
+
+        # --- Шаг 3: Параллельная загрузка детальных страниц ---
+        if parse_details and all_listings:
+            logger.info("=" * 60)
+            logger.info(
+                "Загрузка %d детальных страниц (параллельно, %d воркеров)...", len(all_listings), DETAIL_WORKERS
+            )
+
+            detail_urls = [listing.url for listing in all_listings]
+            detail_htmls = self._fetch_pages_parallel(detail_urls, DETAIL_WORKERS)
+
+            # --- Шаг 4: Парсинг детальных страниц (последовательно — быстрее) ---
+            for listing, html in zip(all_listings, detail_htmls):
+                if html is not None:
+                    listing = parse_detail_page(html, listing)
+                else:
+                    logger.warning("Не удалось загрузить детальную страницу: #%s", listing.id)
+
+                listing.scraped_at = datetime.datetime.now().isoformat()
+
+                if download_photos_flag and listing.photos and listing.photos.urls:
+                    paths = download_photos(
+                        listing.photos.urls,
+                        self.output_dir,
+                        listing.id,
+                        self.session.session,
+                    )
+                    listing.photos.paths = paths
 
         # Сохранение в БД
         self._save_to_db(all_listings)
         return all_listings
+
+    def _fetch_pages_parallel(self, urls: list[str], max_workers: int) -> list[str | None]:
+        """
+        Параллельная загрузка HTML-страниц через ThreadPoolExecutor.
+
+        Каждый воркер создаёт собственную SessionManager, чтобы избежать
+        contention на одном соединении.
+
+        :param urls: список URL для загрузки
+        :param max_workers: количество воркеров
+        :return: список HTML-текстов (None при ошибке), в том же порядке что и urls
+        """
+
+        def _fetch(url: str) -> str | None:
+            worker = SessionManager(
+                proxies=self.proxies,
+                min_delay=PARALLEL_DELAY,
+                max_delay=PARALLEL_DELAY,
+                use_cloudscraper=self.use_cloudscraper,
+            )
+            resp = worker.get(url)
+            return resp.text if resp else None
+
+        results: list[str | None] = [None] * len(urls)
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            future_to_idx = {executor.submit(_fetch, url): idx for idx, url in enumerate(urls)}
+            for future in as_completed(future_to_idx):
+                idx = future_to_idx[future]
+                try:
+                    results[idx] = future.result()
+                except Exception as e:
+                    logger.error("Ошибка загрузки %s: %s", urls[idx], e)
+
+        return results
 
     def get_listing(
         self,
         listing_id: str,
         deal_type: str | None = None,
         download_photos_flag: bool = False,
-    ) -> Optional[Listing]:
+    ) -> Listing | None:
         """
         Получить одно объявление по ID.
 
@@ -218,7 +267,7 @@ class CianParser:
         download_photos_flag: bool = False,
     ) -> list[Listing]:
         """
-        Перепарсить конкретные объявления по ID.
+        Перепарсить конкретные объявления по ID (параллельно, DETAIL_WORKERS воркеров).
 
         :param listing_ids: список ID
         :param deal_type: sale / rent_long / ...
@@ -226,18 +275,21 @@ class CianParser:
         :return: список Listing
         """
         dt = deal_type or self.deal_type
-        results = []
-        for lid in listing_ids:
-            url = f"https://www.cian.ru/{dt}/flat/{lid}/"
-            logger.info("Перепарсинг #%s: %s", lid, url)
+        urls = [f"https://www.cian.ru/{dt}/flat/{lid}/" for lid in listing_ids]
+        logger.info("Перепарсинг %d объявлений (параллельно, %d воркеров)...", len(urls), DETAIL_WORKERS)
 
-            resp = self.session.get(url)
-            if not resp:
+        # Параллельная загрузка
+        detail_htmls = self._fetch_pages_parallel(urls, DETAIL_WORKERS)
+
+        # Последовательный парсинг (быстрее чем параллельный)
+        results = []
+        for lid, url, html in zip(listing_ids, urls, detail_htmls):
+            if html is None:
                 logger.warning("Не удалось загрузить #%s", lid)
                 continue
 
             listing = Listing(id=lid, url=url, deal_type=dt)
-            listing = parse_detail_page(resp.text, listing)
+            listing = parse_detail_page(html, listing)
             listing.scraped_at = datetime.datetime.now().isoformat()
 
             if download_photos_flag and listing.photos and listing.photos.urls:
@@ -279,8 +331,12 @@ class CianParser:
         """
         # Безопасность — разрешённые поля
         allowed_sort = {
-            "id", "price", "total_area", "room_count",
-            "first_seen_at", "last_seen_at",
+            "id",
+            "price",
+            "total_area",
+            "room_count",
+            "first_seen_at",
+            "last_seen_at",
         }
         if sort_by not in allowed_sort:
             sort_by = "last_seen_at"
@@ -297,7 +353,7 @@ class CianParser:
         listings = [self._row_to_listing(r) for r in rows]
         return {"listings": listings, "total": total}
 
-    def get_listing_by_id(self, listing_id: str) -> Optional[dict]:
+    def get_listing_by_id(self, listing_id: str) -> dict | None:
         """Получить одно объявление из БД."""
         row = self.db.get_existing(listing_id)
         if row:
@@ -352,18 +408,25 @@ class CianParser:
                 update_count += 1
                 if result["price_changed"]:
                     history = self.db.get_price_history(listing.id)
-                    price_changes.append({
-                        "id": listing.id,
-                        "url": listing.url,
-                        "title": listing.title,
-                        "old_price": history[-2]["price"] if len(history) >= 2 else "N/A",
-                        "new_price": history[-1]["price"],
-                    })
+                    price_changes.append(
+                        {
+                            "id": listing.id,
+                            "url": listing.url,
+                            "title": listing.title,
+                            "old_price": history[-2]["price"] if len(history) >= 2 else "N/A",
+                            "new_price": history[-1]["price"],
+                        }
+                    )
 
         db_stats = self.db.get_stats()
         logger.info("=" * 60)
-        logger.info("Спаршено: %d | Новых: %d | Обновлено: %d | В БД: %d",
-                     len(listings), new_count, update_count, db_stats["total_listings"])
+        logger.info(
+            "Спаршено: %d | Новых: %d | Обновлено: %d | В БД: %d",
+            len(listings),
+            new_count,
+            update_count,
+            db_stats["total_listings"],
+        )
 
         if price_changes:
             logger.info("💰 ИЗМЕНЕНИЯ ЦЕН: %d", len(price_changes))

@@ -20,7 +20,7 @@ def save_json(listings: list[Listing], output_path: str) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
     path = Path(str(path) + ".json")
 
-    data = [l.to_dict() for l in listings]
+    data = [listing.to_dict() for listing in listings]
 
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)

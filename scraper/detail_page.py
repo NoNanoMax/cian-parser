@@ -1,10 +1,11 @@
 """Парсер детальной страницы объявления CIAN (новостройка + вторичка)."""
 
-import re
 import logging
+import re
+
 from bs4 import BeautifulSoup
 
-from models.listing import Listing, Address, Metro, Author, Photos
+from models.listing import Address, Author, Listing, Metro, Photos
 
 logger = logging.getLogger(__name__)
 

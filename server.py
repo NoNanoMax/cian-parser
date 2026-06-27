@@ -18,16 +18,12 @@ API-эндпоинты:
 
 import argparse
 import logging
-import os
 from contextlib import asynccontextmanager
-from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from api import CianParser
-import config
 
 # --- Логирование ---
 logging.basicConfig(
@@ -38,7 +34,7 @@ logging.basicConfig(
 logger = logging.getLogger("cian.server")
 
 # --- Глобальный парсер (создаётся при старте сервера) ---
-_parser: Optional[CianParser] = None
+_parser: CianParser | None = None
 
 
 @asynccontextmanager
@@ -62,11 +58,12 @@ app = FastAPI(
 
 # --- Pydantic-модели запросов/ответов ---
 
+
 class SearchRequest(BaseModel):
     pages: int = Field(1, ge=1, le=50, description="Количество страниц")
-    room: Optional[int] = Field(None, ge=0, description="Количество комнат")
-    price_min: Optional[int] = Field(None, ge=0, description="Мин. цена (₽)")
-    price_max: Optional[int] = Field(None, ge=0, description="Макс. цена (₽)")
+    room: int | None = Field(None, ge=0, description="Количество комнат")
+    price_min: int | None = Field(None, ge=0, description="Мин. цена (₽)")
+    price_max: int | None = Field(None, ge=0, description="Макс. цена (₽)")
     parse_details: bool = Field(True, description="Парсить детальные страницы")
     download_photos: bool = Field(False, description="Скачивать фотографии")
 
@@ -84,30 +81,30 @@ class ListingResponse(BaseModel):
     id: str
     url: str
     title: str
-    price: Optional[int] = None
-    price_per_sqm: Optional[int] = None
+    price: int | None = None
+    price_per_sqm: int | None = None
     deal_type: str = ""
-    room_count: Optional[int] = None
-    total_area: Optional[float] = None
-    living_area: Optional[float] = None
-    kitchen_area: Optional[float] = None
-    floor: Optional[int] = None
-    total_floors: Optional[int] = None
+    room_count: int | None = None
+    total_area: float | None = None
+    living_area: float | None = None
+    kitchen_area: float | None = None
+    floor: int | None = None
+    total_floors: int | None = None
     city: str = ""
     district: str = ""
     residential_complex: str = ""
     metro_station: str = ""
-    metro_walk_minutes: Optional[int] = None
+    metro_walk_minutes: int | None = None
     description: str = ""
     photo_count: int = 0
-    scraped_at: Optional[str] = None
+    scraped_at: str | None = None
 
 
 class PriceHistoryEntry(BaseModel):
     id: int
     listing_id: str
-    price: Optional[int] = None
-    price_per_sqm: Optional[int] = None
+    price: int | None = None
+    price_per_sqm: int | None = None
     recorded_at: str
 
 
@@ -123,6 +120,7 @@ class HealthResponse(BaseModel):
 
 
 # --- Эндпоинты ---
+
 
 @app.get("/api/health", response_model=HealthResponse, tags=["Health"])
 async def health():
@@ -155,12 +153,13 @@ async def search(req: SearchRequest):
         stats = _parser.db.get_stats()
         # Считаем price_changes через историю
         price_change_count = sum(
-            1 for l in listings
-            if _parser.get_price_history(l.id) and len(_parser.get_price_history(l.id)) >= 2
+            1
+            for listing in listings
+            if _parser.get_price_history(listing.id) and len(_parser.get_price_history(listing.id)) >= 2
         )
 
         # Конвертируем Listing → dict
-        listing_dicts = [l.to_dict() for l in listings]
+        listing_dicts = [listing.to_dict() for listing in listings]
 
         return SearchResponse(
             parsed=len(listings),
@@ -258,6 +257,7 @@ async def stats():
 
 
 # --- CLI ---
+
 
 def main():
     import uvicorn
